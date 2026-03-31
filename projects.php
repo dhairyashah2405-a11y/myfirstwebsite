@@ -1,310 +1,200 @@
 <?php
-require_once 'includes/auth.php';
-require_once 'includes/db.php';
-
+require_once '../includes/auth.php';
+require_once '../includes/db.php';
+requireAdmin();
 $pdo = getDB();
 
-$category = $_GET['cat'] ?? '';
-$where = $category ? "WHERE category = ?" : "";
-$params = $category ? [$category] : [];
+$msg = '';
 
-$stmt = $pdo->prepare("SELECT * FROM projects $where ORDER BY created_at DESC");
-$stmt->execute($params);
-$projects = $stmt->fetchAll();
+// DELETE
+if (isset($_GET['delete'])) {
+    $pdo->prepare("DELETE FROM projects WHERE id=?")->execute([(int)$_GET['delete']]);
+    $msg = 'Project deleted.';
+}
 
-$cats = $pdo->query("SELECT DISTINCT category FROM projects ORDER BY category")->fetchAll(PDO::FETCH_COLUMN);
+// SAVE (add/edit)
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $id = (int)($_POST['id'] ?? 0);
+    $data = [
+        sanitize($_POST['title']),
+        sanitize($_POST['category']),
+        sanitize($_POST['description']),
+        sanitize($_POST['location']),
+        $_POST['completion_date'],
+        sanitize($_POST['image_url']),
+        isset($_POST['featured']) ? 1 : 0,
+    ];
+    if ($id) {
+        $pdo->prepare("UPDATE projects SET title=?,category=?,description=?,location=?,completion_date=?,image_url=?,featured=? WHERE id=?")
+            ->execute([...$data, $id]);
+        $msg = 'Project updated!';
+    } else {
+        $pdo->prepare("INSERT INTO projects (title,category,description,location,completion_date,image_url,featured) VALUES (?,?,?,?,?,?,?)")
+            ->execute($data);
+        $msg = 'Project added!';
+    }
+}
+
+$editProject = null;
+if (isset($_GET['edit'])) {
+    $editProject = $pdo->prepare("SELECT * FROM projects WHERE id=?");
+    $editProject->execute([(int)$_GET['edit']]);
+    $editProject = $editProject->fetch();
+}
+
+$showForm = isset($_GET['action']) && $_GET['action'] === 'add' || $editProject;
+$projects = $pdo->query("SELECT * FROM projects ORDER BY created_at DESC")->fetchAll();
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Portfolio — BuildCraft Pro</title>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Projects — Admin</title>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
-:root {
-  --gold: #C9A84C;
-  --dark: #0D0D0D;
-  --dark2: #1A1A1A;
-  --cream: #F5F0E8;
-  --cream2: #EDE7D9;
-  --text: #1A1A1A;
-  --text-muted: #6B6560;
-  --white: #fff;
-  --radius: 4px;
-}
-* { margin: 0; padding: 0; box-sizing: border-box; }
-body { font-family: 'DM Sans', sans-serif; background: var(--cream); color: var(--text); }
-nav {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 1.2rem 4rem;
-  background: var(--dark);
-  border-bottom: 1px solid rgba(201,168,76,0.2);
-}
-.nav-logo { font-family: 'Playfair Display', serif; font-size: 1.5rem; font-weight: 900; color: #fff; text-decoration: none; }
-.nav-logo span { color: var(--gold); }
-.nav-links { display: flex; gap: 2rem; list-style: none; }
-.nav-links a { color: rgba(255,255,255,0.7); text-decoration: none; font-size: 0.9rem; transition: color 0.2s; }
-.nav-links a:hover { color: var(--gold); }
-
-.page-hero {
-  background: var(--dark);
-  padding: 5rem 4rem 4rem;
-  border-bottom: 1px solid rgba(201,168,76,0.15);
-}
-.page-hero .label { font-size: 0.75rem; letter-spacing: 3px; text-transform: uppercase; color: var(--gold); margin-bottom: 0.75rem; font-weight: 700; }
-.page-hero h1 {
-  font-family: 'Playfair Display', serif;
-  font-size: clamp(2.5rem, 5vw, 4rem);
-  font-weight: 900; color: #fff;
-}
-
-.filters {
-  padding: 2rem 4rem;
-  background: var(--cream2);
-  border-bottom: 1px solid rgba(0,0,0,0.08);
-  display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: center;
-}
-.filters span { font-size: 0.8rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px; margin-right: 0.5rem; }
-.filter-btn {
-  padding: 0.5rem 1.2rem;
-  border-radius: 2rem;
-  border: 1.5px solid rgba(0,0,0,0.15);
-  background: transparent;
-  font-family: 'DM Sans', sans-serif;
-  font-size: 0.85rem;
-  cursor: pointer;
-  text-decoration: none;
-  color: var(--text-muted);
-  transition: all 0.2s;
-}
-.filter-btn:hover, .filter-btn.active {
-  background: var(--dark);
-  border-color: var(--dark);
-  color: #fff;
-}
-
-.projects-container { padding: 4rem 4rem; max-width: 1400px; margin: 0 auto; }
-.projects-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
-  gap: 2.5rem;
-}
-.project-card {
-  position: relative;
-  border-radius: 20px;
-  overflow: hidden;
-  height: 520px;
-  box-shadow: 0 10px 30px rgba(0,0,0,0.1);
-  transition: transform 0.3s ease, box-shadow 0.3s ease;
-  background: var(--dark);
-  cursor: pointer;
-}
-.project-card:hover {
-  transform: translateY(-8px);
-  box-shadow: 0 20px 40px rgba(0,0,0,0.25);
-}
-.project-img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transition: filter 0.4s ease, transform 0.4s ease;
-}
-.project-card:hover .project-img {
-  filter: grayscale(100%);
-  transform: scale(1.02);
-}
-.project-badge {
-  position: absolute;
-  top: 20px;
-  left: 20px;
-  background-color: #A68C34;
-  color: #fff;
-  font-size: 0.8rem;
-  font-weight: 700;
-  padding: 0.45rem 1.1rem;
-  border-radius: 30px;
-  z-index: 10;
-  box-shadow: 0 4px 10px rgba(0,0,0,0.2);
-  letter-spacing: 0.5px;
-}
-.project-overlay {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  width: 100%;
-  background-color: #061938;
-  color: #fff;
-  padding: 2.5rem 1.5rem;
-  text-align: center;
-  border-radius: 20px;
-  transform: translateY(110%);
-  opacity: 0;
-  transition: transform 0.4s cubic-bezier(0.1, 0.9, 0.2, 1), opacity 0.4s ease;
-  z-index: 20;
-}
-.project-card:hover .project-overlay {
-  transform: translateY(0);
-  opacity: 1;
-}
-.project-overlay h3 {
-  font-family: 'DM Sans', sans-serif;
-  font-size: 1.15rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  margin-bottom: 0.8rem;
-  color: #fff;
-  text-transform: uppercase;
-}
-.project-location {
-  font-size: 0.85rem;
-  line-height: 1.5;
-  color: rgba(255,255,255,0.85);
-  margin-bottom: 1rem;
-}
-.project-actions {
-  display: flex;
-  justify-content: center;
-  gap: 0.6rem;
-  margin-top: 1.5rem;
-}
-.action-btn {
-  display: inline-block;
-  font-size: 0.75rem;
-  font-weight: 600;
-  padding: 0.5rem 1rem;
-  border-radius: 30px;
-  text-decoration: none;
-  border: 1px solid rgba(255,255,255,0.3);
-  color: #fff;
-  transition: all 0.2s;
-}
-.action-btn:hover {
-  background: #A68C34;
-  border-color: #A68C34;
-}
-
-footer { background: var(--dark); padding: 2.5rem 4rem; display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(201,168,76,0.15); }
-.footer-logo { font-family: 'Playfair Display', serif; font-size: 1.3rem; font-weight: 900; color: #fff; }
-.footer-logo span { color: var(--gold); }
-footer p { color: rgba(255,255,255,0.4); font-size: 0.82rem; }
-
-@media (max-width: 768px) {
-  nav, .page-hero, .filters, .projects-container, footer { padding-left: 1.5rem; padding-right: 1.5rem; }
-}
+:root{--gold:#C9A84C;--gold-light:#E8C97A;--dark:#0D0D0D;--sidebar-w:260px;--text:#1A1A1A;--text-muted:#6B6560;--radius:6px;}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:'DM Sans',sans-serif;background:#F0EDE8;display:flex;min-height:100vh;}
+.sidebar{width:var(--sidebar-w);background:var(--dark);min-height:100vh;position:fixed;left:0;top:0;bottom:0;border-right:1px solid rgba(201,168,76,0.15);display:flex;flex-direction:column;}
+.sidebar-logo{padding:2rem 1.5rem 1.5rem;border-bottom:1px solid rgba(255,255,255,0.07);font-family:'Playfair Display',serif;font-size:1.4rem;font-weight:900;color:#fff;}
+.sidebar-logo span{color:var(--gold);}
+.sidebar-logo small{display:block;font-family:'DM Sans',sans-serif;font-size:0.7rem;color:rgba(255,255,255,0.35);font-weight:400;letter-spacing:1.5px;text-transform:uppercase;margin-top:0.2rem;}
+.sidebar-nav{flex:1;padding:1.5rem 0;}
+.nav-section-label{font-size:0.65rem;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:rgba(255,255,255,0.25);padding:0.5rem 1.5rem 0.75rem;margin-top:1rem;}
+.sidebar-nav a{display:flex;align-items:center;gap:0.8rem;padding:0.75rem 1.5rem;color:rgba(255,255,255,0.6);text-decoration:none;font-size:0.9rem;font-weight:500;border-left:3px solid transparent;transition:all 0.2s;}
+.sidebar-nav a:hover,.sidebar-nav a.active{color:#fff;background:rgba(255,255,255,0.05);border-left-color:var(--gold);}
+.main{margin-left:var(--sidebar-w);flex:1;}
+.topbar{background:#fff;padding:1.2rem 2.5rem;border-bottom:1px solid rgba(0,0,0,0.08);display:flex;align-items:center;justify-content:space-between;}
+.topbar h1{font-family:'Playfair Display',serif;font-size:1.5rem;font-weight:700;}
+.btn{display:inline-flex;align-items:center;gap:0.4rem;padding:0.55rem 1.2rem;border-radius:var(--radius);font-size:0.85rem;font-weight:600;text-decoration:none;border:none;cursor:pointer;transition:all 0.2s;font-family:'DM Sans',sans-serif;}
+.btn-gold{background:var(--gold);color:var(--dark);}
+.btn-gold:hover{background:var(--gold-light);}
+.btn-outline{background:transparent;color:var(--text);border:1.5px solid rgba(0,0,0,0.15);}
+.btn-sm{padding:0.35rem 0.8rem;font-size:0.78rem;}
+.btn-danger{background:rgba(231,76,60,0.1);color:#c0392b;border:1px solid rgba(231,76,60,0.2);}
+.btn-danger:hover{background:rgba(231,76,60,0.2);}
+.content{padding:2rem 2.5rem;}
+.alert{padding:0.8rem 1.2rem;border-radius:var(--radius);margin-bottom:1.5rem;font-size:0.9rem;background:rgba(39,174,96,0.1);border:1px solid rgba(39,174,96,0.3);color:#1e8449;}
+.panel{background:#fff;border-radius:var(--radius);border:1px solid rgba(0,0,0,0.07);overflow:hidden;margin-bottom:2rem;}
+.panel-header{padding:1.2rem 1.5rem;border-bottom:1px solid rgba(0,0,0,0.07);display:flex;justify-content:space-between;align-items:center;}
+.panel-header h3{font-size:1rem;font-weight:700;}
+table{width:100%;border-collapse:collapse;}
+th{text-align:left;padding:0.8rem 1.2rem;font-size:0.75rem;font-weight:700;letter-spacing:0.5px;text-transform:uppercase;color:var(--text-muted);border-bottom:1px solid rgba(0,0,0,0.07);}
+td{padding:0.8rem 1.2rem;font-size:0.87rem;border-bottom:1px solid rgba(0,0,0,0.05);vertical-align:middle;}
+tr:last-child td{border-bottom:none;}
+tr:hover td{background:rgba(245,240,232,0.5);}
+.project-thumb{width:60px;height:45px;object-fit:cover;border-radius:3px;}
+.form-panel{background:#fff;border-radius:var(--radius);border:1px solid rgba(0,0,0,0.07);padding:2rem;margin-bottom:2rem;}
+.form-panel h3{font-family:'Playfair Display',serif;font-size:1.3rem;font-weight:700;margin-bottom:1.5rem;}
+.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;}
+.form-group{margin-bottom:1rem;}
+.form-group.full{grid-column:1/-1;}
+.form-group label{display:block;font-size:0.8rem;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:0.4rem;}
+.form-group input,.form-group select,.form-group textarea{width:100%;padding:0.7rem 0.9rem;border:1.5px solid rgba(0,0,0,0.12);border-radius:var(--radius);font-family:'DM Sans',sans-serif;font-size:0.9rem;transition:border-color 0.2s;}
+.form-group input:focus,.form-group select:focus,.form-group textarea:focus{outline:none;border-color:var(--gold);}
+.form-group textarea{min-height:90px;resize:vertical;}
+.checkbox-label{display:flex;align-items:center;gap:0.5rem;font-size:0.9rem;cursor:pointer;}
+.form-actions{display:flex;gap:1rem;margin-top:1rem;}
+.badge-feat{display:inline-block;padding:0.2rem 0.6rem;border-radius:2rem;font-size:0.7rem;font-weight:700;background:rgba(201,168,76,0.15);color:#9a7a2e;}
 </style>
 </head>
 <body>
-
-<nav>
-  <a href="index.php" class="nav-logo"><span>SDP BUILDCON LLP</span></a>
-  <ul class="nav-links">
-    <li><a href="index.php#services">Services</a></li>
-    <li><a href="projects.php">Portfolio</a></li>
-    <li><a href="index.php#contact">Contact</a></li>
-    <?php if (isAdmin()): ?>
-      <li><a href="admin/index.php" style="color:var(--gold)">Dashboard</a></li>
-    <?php endif; ?>
-  </ul>
-</nav>
-
-<div class="page-hero">
-  <div class="label">Our Work</div>
-  <h1>Project Portfolio</h1>
-</div>
-
-
-
-<div class="projects-container" id="projects">
-  <div class="projects-grid">
-    
-    <!-- Project 1 -->
-    <div class="project-card">
-      <img class="project-img" src="images/aramn.jpg" alt="Arman 28" loading="lazy">
-      <div class="project-badge">3BHK Flat</div>
-      <div class="project-overlay">
-        <h3>Arman 28</h3>
-        <p class="project-location">Maninagar, Ahmedabad</p>
-        <div class="project-actions">
-          <a href="tel:9879112764" class="action-btn">📞 Call Now</a>
-          <a href="images/AARMAN%2028_Changes.pdf" class="action-btn" download target="_blank">⬇ Brochure</a>
-        </div>
-      </div>
-    </div>
-
-    <!-- Project 2 -->
-    <div class="project-card">
-      <img class="project-img" src="images/2.png" alt="INTRAPRASTH-2" loading="lazy">
-      <div class="project-badge">Residential</div>
-      <div class="project-overlay">
-        <h3>INTRAPRASTH-2</h3>
-        <p class="project-location">G.G.R.C</p>
-        <div class="project-actions">
-          <a href="tel:9879112764" class="action-btn">📞 Call Now</a>
-          <a href="images/PDF.pdf" class="action-btn" download target="_blank">⬇ Brochure</a>
-        </div>
-      </div>
-    </div>
-
-    <!-- Project 3 -->
-    <div class="project-card">
-      <img class="project-img" src="images/1.png" alt="Dhramdev" loading="lazy">
-      <div class="project-badge">3BHK Flat</div>
-      <div class="project-overlay">
-        <h3>Dhramdev</h3>
-        <p class="project-location">Raman Nagar na takrey, Near Shraddha Hospital, Maninagar, Ahmedabad</p>
-        <div class="project-actions">
-          <a href="tel:9879112764" class="action-btn">📞 Call Now</a>
-          <a href="images/dHRAMDEV_15-6-23%20(1).pdf" class="action-btn" download target="_blank">⬇ Brochure</a>
-        </div>
-      </div>
-    </div>
-
-    <!-- Project 4 -->
-    <div class="project-card">
-      <img class="project-img" src="images/3.png" alt="River Exotica" loading="lazy">
-      <div class="project-badge">Residential</div>
-      <div class="project-overlay">
-        <h3>River Exotica</h3>
-        <p class="project-location">Near sangam bridge, Kapadvanj (Dist. Kheda) Gujarat</p>
-        <div class="project-actions">
-          <a href="tel:9879112764" class="action-btn">📞 Call Now</a>
-          <a href="images/River%20Exotica%20(1).pdf" class="action-btn" download target="_blank">⬇ Brochure</a>
-        </div>
-      </div>
-    </div>
-
-    <!-- Project 5 -->
-    <div class="project-card">
-      <img class="project-img" src="images/4.png" alt="TRIVENI" loading="lazy">
-      <div class="project-badge">3BHK Flat</div>
-      <div class="project-overlay">
-        <h3>TRIVENI</h3>
-        <p class="project-location">Giraffe Circle, NR. Vasant Vadi, Kankariya, Maninagar</p>
-        <div class="project-actions">
-          <a href="tel:9879112764" class="action-btn">📞 Call Now</a>
-          <a href="images/my%20brochure%20Pdf.pdf" class="action-btn" download target="_blank">⬇ Brochure</a>
-        </div>
-      </div>
-    </div>
-
+<aside class="sidebar">
+  <div class="sidebar-logo">Build<span>Craft</span><small>Admin Panel</small></div>
+  <nav class="sidebar-nav">
+    <div class="nav-section-label">Overview</div>
+    <a href="index.php">📊 Dashboard</a>
+    <div class="nav-section-label">Manage</div>
+    <a href="projects.php" class="active">🏗️ Projects</a>
+    <a href="quotes.php">📋 Quote Requests</a>
+    <a href="users.php">👤 Users</a>
+    <div class="nav-section-label">Site</div>
+    <a href="../index.php" target="_blank">🌐 View Website</a>
+    <a href="../logout.php">🚪 Logout</a>
+  </nav>
+</aside>
+<main class="main">
+  <div class="topbar">
+    <h1>Projects</h1>
+    <a href="?action=add" class="btn btn-gold">+ Add Project</a>
   </div>
-</div>
+  <div class="content">
+    <?php if ($msg): ?><div class="alert">✅ <?= htmlspecialchars($msg) ?></div><?php endif; ?>
 
-<footer>
-  <div class="footer-logo">SDP<span>BUILDCON</span>LLP</div>
-  <p>© <?= date('Y') ?> SDP BUILDCON LLP. All rights reserved.</p>
-</footer>
+    <?php if ($showForm): ?>
+    <div class="form-panel">
+      <h3><?= $editProject ? 'Edit Project' : 'Add New Project' ?></h3>
+      <form method="POST">
+        <?php if ($editProject): ?><input type="hidden" name="id" value="<?= $editProject['id'] ?>"><?php endif; ?>
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Project Title *</label>
+            <input type="text" name="title" required value="<?= htmlspecialchars($editProject['title'] ?? '') ?>">
+          </div>
+          <div class="form-group">
+            <label>Category</label>
+            <select name="category">
+              <?php foreach (['Residential','Commercial','Industrial','Renovation','Other'] as $c): ?>
+                <option <?= ($editProject['category'] ?? '') === $c ? 'selected' : '' ?>><?= $c ?></option>
+              <?php endforeach; ?>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Location</label>
+            <input type="text" name="location" value="<?= htmlspecialchars($editProject['location'] ?? '') ?>">
+          </div>
+          <div class="form-group">
+            <label>Completion Date</label>
+            <input type="date" name="completion_date" value="<?= $editProject['completion_date'] ?? '' ?>">
+          </div>
+          <div class="form-group full">
+            <label>Image URL</label>
+            <input type="url" name="image_url" value="<?= htmlspecialchars($editProject['image_url'] ?? '') ?>" placeholder="https://...">
+          </div>
+          <div class="form-group full">
+            <label>Description</label>
+            <textarea name="description"><?= htmlspecialchars($editProject['description'] ?? '') ?></textarea>
+          </div>
+          <div class="form-group">
+            <label class="checkbox-label">
+              <input type="checkbox" name="featured" <?= ($editProject['featured'] ?? 0) ? 'checked' : '' ?>>
+              Show on homepage (featured)
+            </label>
+          </div>
+        </div>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-gold"><?= $editProject ? 'Update Project' : 'Add Project' ?></button>
+          <a href="projects.php" class="btn btn-outline">Cancel</a>
+        </div>
+      </form>
+    </div>
+    <?php endif; ?>
 
-<script>
-function toggleSociety(id, btn) {
-  var box = document.getElementById(id);
-  var isOpen = box.classList.contains('open');
-  box.classList.toggle('open', !isOpen);
-  btn.setAttribute('aria-expanded', !isOpen);
-  btn.textContent = isOpen ? '🏢 About Society' : '✖ Close';
-}
-</script>
-
+    <div class="panel">
+      <div class="panel-header"><h3>All Projects (<?= count($projects) ?>)</h3></div>
+      <table>
+        <thead>
+          <tr><th>Image</th><th>Title</th><th>Category</th><th>Location</th><th>Date</th><th>Featured</th><th>Actions</th></tr>
+        </thead>
+        <tbody>
+          <?php foreach ($projects as $p): ?>
+          <tr>
+            <td><img src="<?= htmlspecialchars($p['image_url']) ?>" class="project-thumb" alt=""></td>
+            <td><strong><?= htmlspecialchars($p['title']) ?></strong></td>
+            <td><?= htmlspecialchars($p['category']) ?></td>
+            <td><?= htmlspecialchars($p['location']) ?></td>
+            <td><?= date('d M Y', strtotime($p['completion_date'])) ?></td>
+            <td><?= $p['featured'] ? '<span class="badge-feat">⭐ Featured</span>' : '—' ?></td>
+            <td style="display:flex;gap:0.5rem;padding-top:1rem;">
+              <a href="?edit=<?= $p['id'] ?>" class="btn btn-outline btn-sm">Edit</a>
+              <a href="?delete=<?= $p['id'] ?>" class="btn btn-danger btn-sm" onclick="return confirm('Delete this project?')">Delete</a>
+            </td>
+          </tr>
+          <?php endforeach; ?>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</main>
 </body>
 </html>
